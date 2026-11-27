@@ -6,7 +6,7 @@ const links = [
   ["/dashboard", "Dashboard"],
   ["/milkrecords", "Milk records"],
   ["/inventory", "Inventory"],
-  ["/feeds", "Feeds"],
+  ["/feeds", "Feed Intake"],
   ["/breeding", "Breeding"],
   ["/sales", "Sales"],
   ["/aboutus", "About us"],

@@ -1,5 +1,6 @@
 import os
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from sqlalchemy.pool import NullPool
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
@@ -14,7 +15,16 @@ from flask_migrate import Migrate
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from models import Animal, HealthRecord, InventoryItem, MilkRecord, Owner, Transaction, db
+from models import (
+    Animal,
+    FeedIntakeRecord,
+    HealthRecord,
+    InventoryItem,
+    MilkRecord,
+    Owner,
+    Transaction,
+    db,
+)
 
 load_dotenv()
 
@@ -367,7 +377,7 @@ def delete_animal(animal_id):
     if not animal:
         return error("Animal not found.", 404)
     # Remove child records first because these tables reference the animal.
-    for model in (MilkRecord, HealthRecord, Transaction):
+    for model in (MilkRecord, HealthRecord, FeedIntakeRecord, Transaction):
         children = db.session.scalars(select(model).where(
             model.animal_id == animal.id, model.owner_id == owner_id()
         )).all()
@@ -425,6 +435,78 @@ def parse_required_date(data, field, default_today=True):
     if parsed is None:
         raise ValueError(f"{field} is required")
     return parsed
+
+
+def parse_feed_quantity(value):
+    try:
+        quantity = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError("quantity_kg must be a number")
+    if not quantity.is_finite() or quantity <= 0:
+        raise ValueError("quantity_kg must be greater than 0")
+    if quantity > Decimal("999999999.999"):
+        raise ValueError("quantity_kg is too large")
+    try:
+        rounded = quantity.quantize(Decimal("0.001"))
+    except InvalidOperation:
+        raise ValueError("quantity_kg is too large")
+    if rounded != quantity:
+        raise ValueError("quantity_kg can have at most 3 decimal places")
+    return rounded
+
+
+@app.get("/api/feed-intake")
+@jwt_required()
+def list_feed_intake_records():
+    rows = db.session.scalars(
+        select(FeedIntakeRecord)
+        .where(FeedIntakeRecord.owner_id == owner_id())
+        .order_by(FeedIntakeRecord.record_date.desc(), FeedIntakeRecord.id.desc())
+    ).all()
+    return jsonify([row.to_dict() for row in rows])
+
+
+@app.post("/api/feed-intake")
+@jwt_required()
+def create_feed_intake_record():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return error("Send feed intake details as JSON.")
+    try:
+        feed_type = str(data.get("feed_type") or "").strip()
+        if not feed_type:
+            raise ValueError("feed_type is required")
+        if len(feed_type) > 100:
+            raise ValueError("feed_type cannot exceed 100 characters")
+        record = FeedIntakeRecord(
+            owner_id=owner_id(),
+            animal_id=owned_animal_id(data.get("animal_id")),
+            record_date=parse_required_date(data, "record_date"),
+            feed_type=feed_type,
+            quantity_kg=parse_feed_quantity(data.get("quantity_kg")),
+            notes=(str(data.get("notes") or "").strip() or None),
+        )
+        db.session.add(record)
+        db.session.commit()
+        return jsonify(message="Feed intake recorded", record=record.to_dict()), 201
+    except ValueError as e:
+        return error(str(e))
+
+
+@app.delete("/api/feed-intake/<int:record_id>")
+@jwt_required()
+def delete_feed_intake_record(record_id):
+    record = db.session.scalar(
+        select(FeedIntakeRecord).where(
+            FeedIntakeRecord.id == record_id,
+            FeedIntakeRecord.owner_id == owner_id(),
+        )
+    )
+    if not record:
+        return error("Feed intake record not found.", 404)
+    db.session.delete(record)
+    db.session.commit()
+    return jsonify(message="Feed intake record deleted")
 
 
 @app.get("/api/milk")

@@ -1,8 +1,19 @@
 from datetime import date
+from decimal import Decimal
 from typing import Optional
 
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import JSON, Date, ForeignKey, String, Text, UniqueConstraint, Float
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    Date,
+    Float,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -92,6 +103,31 @@ class Animal(db.Model):
 
     def __repr__(self) -> str:
         return f"Animal(id={self.id!r}, tagnumber={self.tagnumber!r})"
+
+
+class FeedIntakeRecord(db.Model):
+    __tablename__ = "feed_intake_records"
+    __table_args__ = (
+        CheckConstraint("quantity_kg > 0", name="ck_feed_intake_positive_quantity"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("owners.id"), index=True)
+    animal_id: Mapped[int] = mapped_column(ForeignKey("animals.id"), index=True)
+    record_date: Mapped[date] = mapped_column(Date, default=date.today, index=True)
+    feed_type: Mapped[str] = mapped_column(String(100))
+    quantity_kg: Mapped[Decimal] = mapped_column(Numeric(12, 3))
+    notes: Mapped[Optional[str]] = mapped_column(Text)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "animal_id": self.animal_id,
+            "record_date": self.record_date.isoformat(),
+            "feed_type": self.feed_type,
+            "quantity_kg": float(self.quantity_kg),
+            "notes": self.notes,
+        }
 
 
 class MilkRecord(db.Model):
